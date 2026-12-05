@@ -1,59 +1,333 @@
-<div>Teachable Machine Image Model</div>
-<button type="button" onclick="init()">Start</button>
-<div id="webcam-container"></div>
-<div id="label-container"></div>
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
-<script type="text/javascript">
-    // More API functions here:
-    // https://github.com/googlecreativelab/teachablemachine-community/tree/master/libraries/image
 
-    // the link to your model provided by Teachable Machine export panel
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Teachable Machine Image Classifier</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 700px;
+            margin: 40px auto;
+            padding: 20px;
+            text-align: center;
+            background: #f7f8fa;
+            color: #333;
+        }
+
+        h2 {
+            margin-bottom: 25px;
+        }
+
+        .panel {
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+        }
+
+        button, input {
+            margin: 12px 0;
+        }
+
+        button {
+            padding: 10px 22px;
+            border: none;
+            border-radius: 6px;
+            background: #2563eb;
+            color: white;
+            cursor: pointer;
+            font-size: 15px;
+        }
+
+        button:disabled {
+            background: #999;
+            cursor: not-allowed;
+        }
+
+        #status {
+            margin: 15px 0;
+            padding: 12px;
+            border-radius: 6px;
+            background: #e5e7eb;
+        }
+
+        .error {
+            background: #fee2e2 !important;
+            color: #991b1b;
+        }
+
+        .success {
+            background: #dcfce7 !important;
+            color: #166534;
+        }
+
+        #image-preview {
+            display: none;
+            max-width: 100%;
+            max-height: 350px;
+            margin: 20px auto;
+            border-radius: 8px;
+        }
+
+        .prediction {
+            text-align: left;
+            margin: 15px 0;
+        }
+
+        .bar-background {
+            background: #e5e7eb;
+            height: 14px;
+            border-radius: 7px;
+            overflow: hidden;
+            margin-top: 5px;
+        }
+
+        .bar {
+            background: #2563eb;
+            height: 100%;
+            width: 0%;
+        }
+
+        #result {
+            margin-top: 20px;
+        }
+
+        #upload-section {
+            margin-top: 20px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h2>Teachable Machine Image Model</h2>
+
+    <div class="panel">
+
+        <div id="status">正在載入 AI 模型，請稍候...</div>
+
+        <button id="load-button" onclick="loadModel()" disabled>
+            重新載入模型
+        </button>
+
+        <div id="upload-section">
+            <h3>Upload an Image</h3>
+
+            <input
+                type="file"
+                id="image-upload"
+                accept="image/jpeg,image/png,image/webp"
+                disabled
+            >
+
+            <p style="font-size:13px;color:#666;">
+                支援 JPG、PNG、WebP 格式
+            </p>
+        </div>
+
+        <img id="image-preview" alt="Uploaded image preview">
+
+        <div id="result"></div>
+
+    </div>
+
+<script>
+    // Teachable Machine model folder
     const URL = "./my_model/";
 
-    let model, webcam, labelContainer, maxPredictions;
+    let model = null;
 
-    // Load the image model and setup the webcam
-    async function init() {
-        const modelURL = URL + "model.json";
-        const metadataURL = URL + "metadata.json";
+    const statusBox = document.getElementById("status");
+    const uploadInput = document.getElementById("image-upload");
+    const preview = document.getElementById("image-preview");
+    const resultBox = document.getElementById("result");
+    const loadButton = document.getElementById("load-button");
 
-        // load the model and metadata
-        // Refer to tmImage.loadFromFiles() in the API to support files from a file picker
-        // or files from your local hard drive
-        // Note: the pose library adds "tmImage" object to your window (window.tmImage)
-        model = await tmImage.load(modelURL, metadataURL);
-        maxPredictions = model.getTotalClasses();
+    // Display status messages
+    function showStatus(message, type = "") {
+        statusBox.textContent = message;
+        statusBox.className = type;
+    }
 
-        // Convenience function to setup a webcam
-        const flip = true; // whether to flip the webcam
-        webcam = new tmImage.Webcam(200, 200, flip); // width, height, flip
-        await webcam.setup(); // request access to the webcam
-        await webcam.play();
-        window.requestAnimationFrame(loop);
+    // Load AI model
+    async function loadModel() {
 
-        // append elements to the DOM
-        document.getElementById("webcam-container").appendChild(webcam.canvas);
-        labelContainer = document.getElementById("label-container");
-        for (let i = 0; i < maxPredictions; i++) { // and class labels
-            labelContainer.appendChild(document.createElement("div"));
+        loadButton.disabled = true;
+        uploadInput.disabled = true;
+        resultBox.innerHTML = "";
+
+        showStatus("正在載入模型...");
+
+        try {
+            if (!window.tmImage) {
+                throw new Error(
+                    "Teachable Machine library 載入失敗，請檢查網路連線或 CDN 是否可用。"
+                );
+            }
+
+            const modelURL = URL + "model.json";
+            const metadataURL = URL + "metadata.json";
+
+            // Check whether model files exist
+            const modelResponse = await fetch(modelURL);
+            if (!modelResponse.ok) {
+                throw new Error(
+                    "找不到 model.json，請確認 my_model 資料夾及檔案位置是否正確。"
+                );
+            }
+
+            const metadataResponse = await fetch(metadataURL);
+            if (!metadataResponse.ok) {
+                throw new Error(
+                    "找不到 metadata.json，請確認模型資料夾是否完整。"
+                );
+            }
+
+            // Load model
+            model = await tmImage.load(modelURL, metadataURL);
+
+            showStatus(
+                "AI 模型載入成功！現在可以上傳圖片。",
+                "success"
+            );
+
+            uploadInput.disabled = false;
+
+        } catch (error) {
+
+            model = null;
+
+            showStatus(
+                "模型載入失敗：" + error.message,
+                "error"
+            );
+
+            console.error("Model loading error:", error);
+
+        } finally {
+            loadButton.disabled = false;
         }
     }
 
-    async function loop() {
-        webcam.update(); // update the webcam frame
-        await predict();
-        window.requestAnimationFrame(loop);
+    // Handle image upload
+    uploadInput.addEventListener("change", async function(event) {
+
+        const file = event.target.files[0];
+
+        if (!file) return;
+
+        resultBox.innerHTML = "";
+
+        // Check file type
+        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+            showStatus(
+                "圖片格式錯誤，請上傳 JPG、PNG 或 WebP 圖片。",
+                "error"
+            );
+            uploadInput.value = "";
+            return;
+        }
+
+        if (!model) {
+            showStatus("AI 模型尚未載入，請先重新載入模型。", "error");
+            return;
+        }
+
+        showStatus("正在讀取圖片...");
+
+        const imageURL = URL.createObjectURL(file);
+
+        preview.onload = async function() {
+
+            preview.style.display = "block";
+
+            try {
+                showStatus("圖片讀取成功，AI 正在辨識...", "");
+
+                // Predict using uploaded image
+                const predictions = await model.predict(preview);
+
+                // Sort by confidence
+                predictions.sort(
+                    (a, b) => b.probability - a.probability
+                );
+
+                resultBox.innerHTML = "<h3>Recognition Results</h3>";
+
+                predictions.forEach(prediction => {
+
+                    const percentage = (
+                        prediction.probability * 100
+                    ).toFixed(2);
+
+                    const item = document.createElement("div");
+                    item.className = "prediction";
+
+                    item.innerHTML = `
+                        <strong>${escapeHTML(prediction.className)}</strong>
+                        : ${percentage}%
+                        <div class="bar-background">
+                            <div class="bar"
+                                 style="width:${percentage}%">
+                            </div>
+                        </div>
+                    `;
+
+                    resultBox.appendChild(item);
+                });
+
+                showStatus("圖片辨識完成！", "success");
+
+            } catch (error) {
+
+                showStatus(
+                    "圖片辨識失敗：" + error.message,
+                    "error"
+                );
+
+                console.error("Prediction error:", error);
+
+            } finally {
+                URL.revokeObjectURL(imageURL);
+            }
+        };
+
+        preview.onerror = function() {
+
+            showStatus(
+                "圖片讀取失敗，請確認檔案是否損壞。",
+                "error"
+            );
+
+            URL.revokeObjectURL(imageURL);
+        };
+
+        preview.src = imageURL;
+    });
+
+    // Prevent model class names from being interpreted as HTML
+    function escapeHTML(text) {
+        return String(text).replace(/[&<>"']/g, function(char) {
+            return {
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                '"': "&quot;",
+                "'": "&#039;"
+            }[char];
+        });
     }
 
-    // run the webcam image through the image model
-    async function predict() {
-        // predict can take in an image, video or canvas html element
-        const prediction = await model.predict(webcam.canvas);
-        for (let i = 0; i < maxPredictions; i++) {
-            const classPrediction =
-                prediction[i].className + ": " + prediction[i].probability.toFixed(2);
-            labelContainer.childNodes[i].innerHTML = classPrediction;
-        }
-    }
+    // Load model automatically when page opens
+    window.addEventListener("load", loadModel);
+
 </script>
+
+</body>
+</html>
